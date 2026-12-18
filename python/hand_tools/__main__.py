@@ -12,6 +12,21 @@ def display(value):
     print(json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False))
 
 
+def command_exit_code(receipt):
+    """Report the command outcome separately from the bridge request status."""
+    stage = receipt.get("stage") if isinstance(receipt, dict) else None
+    if stage in ("simulated", "legacy_api_returned"):
+        return 0
+    if stage == "failed":
+        return 1
+    if stage in ("cancelled", "superseded"):
+        return 3
+    # Dispatch can be final or still waiting for an acknowledgement.
+    if stage in ("dispatched", "acknowledged") and receipt.get("done") is True:
+        return 0
+    return 4
+
+
 class Terminal(cmd.Cmd):
     intro = "Hand tools terminal. Use info, read CHANNEL, write CHANNEL VALUES, operation NAME, watch CHANNEL or quit."
     prompt = "hand-tools> "
@@ -19,6 +34,10 @@ class Terminal(cmd.Cmd):
     def __init__(self, bridge):
         super().__init__()
         self.bridge = bridge
+
+    def emptyline(self):
+        """Ignore blank lines instead of repeating a potentially physical command."""
+        pass
 
     def do_info(self, _):
         """Show the selected SDK, identity, capabilities and units."""
@@ -105,11 +124,14 @@ def main():
             if not args.arguments:
                 parser.error("A channel or operation name is required")
             values = [float(value) for value in args.arguments[1:]] if args.command == "write" else []
-            display(bridge.request(args.command, args.arguments[0], values))
+            result = bridge.request(args.command, args.arguments[0], values)
+            display(result)
+            if args.command in ("write", "operation"):
+                return command_exit_code(result)
 
 
 if __name__ == "__main__":
     try:
-        main()
+        raise SystemExit(main())
     except (ValueError, RuntimeError, OSError) as error:
         raise SystemExit(str(error))
