@@ -173,7 +173,25 @@ python3 hand-tools.py tui --model O30 --sdk modern --backend minicanfd \
   emergency stop and does not imply disable or mechanical arrival.
 
 Use `tui --plain` for the original line terminal. Redirected input/output also selects the
-line terminal automatically. The historical `v221_hand_tui` remains unchanged and opt-in.
+line terminal automatically. Empty and whitespace-only lines are ignored, including
+after a write or operation. The historical `v221_hand_tui` remains unchanged and opt-in.
+
+### One-shot command results
+
+For `write` and `operation`, the CLI prints the bridge's JSON receipt when available.
+Use the exit status as well as the receipt in scripts.
+
+| Exit status | Meaning |
+| --- | --- |
+| 0 | Completed dispatch or acknowledgement, simulation, or a returned legacy API call |
+| 1 | Failed command, validation error, or bridge error |
+| 2 | Command-line usage error |
+| 3 | Cancelled or superseded command |
+| 4 | Pending or unrecognized receipt, including dispatch with `done=false` |
+
+Exit status 0 never confirms mechanical arrival. A pending command or a bridge
+timeout may still result in motion. Check device state before sending another
+command. Do not retry automatically.
 
 ### Tests
 
