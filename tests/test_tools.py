@@ -2,8 +2,10 @@
 import argparse
 import hashlib
 import http.client
+import io
 import json
 import os
+import runpy
 import select
 import time
 from pathlib import Path
@@ -11,6 +13,7 @@ import subprocess
 import sys
 import threading
 import unittest
+from unittest.mock import patch
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "python"))
@@ -78,6 +81,46 @@ class ProcessTests(unittest.TestCase):
                                 input="read force\nquit\n", capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('"simulation"', result.stdout)
+
+    def test_line_terminal_ignores_blank_input_after_write_and_operation(self):
+        for flags in (["--plain"], []):
+            with self.subTest(flags=flags):
+                result = subprocess.run(
+                    [sys.executable, str(root / "hand-tools.py"), "tui", *flags,
+                     "--simulate", "--model", "O6", "--bridge", executable],
+                    input="write position 1 2 3 4 5 6\n\n \t\noperation enable\n\n \t\nquit\n",
+                    capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.count('"stage": "simulated"'), 1, result.stdout)
+                # The simulator rejects operations. Each attempt produces one error.
+                self.assertEqual(result.stdout.count("no simulated device operations"), 1, result.stdout)
+
+    def test_one_shot_command_exit_codes_preserve_receipt_without_retries(self):
+        cases = [
+            ({"stage": "simulated"}, 0),
+            ({"stage": "legacy_api_returned", "mechanical_arrival_confirmed": False}, 0),
+            ({"stage": "dispatched", "done": True}, 0),
+            ({"stage": "acknowledged", "done": True}, 0),
+            ({"stage": "failed", "done": True, "error": "device fault"}, 1),
+            ({"stage": "cancelled", "done": True}, 3),
+            ({"stage": "superseded", "done": True}, 3),
+            ({"stage": "accepted", "done": False}, 4),
+            ({"stage": "dispatched", "done": False}, 4),
+            ({"stage": "acknowledged"}, 4),
+            ({"stage": "unknown", "done": True}, 4),
+        ]
+        for command in (["write", "position", "1", "2"], ["operation", "enable"]):
+            for receipt, expected in cases:
+                with self.subTest(command=command, receipt=receipt), patch("hand_tools.client.Bridge") as factory:
+                    bridge = factory.return_value.__enter__.return_value
+                    bridge.request.return_value = receipt
+                    with patch.object(sys, "argv", ["hand-tools.py", *command]), \
+                            patch.object(sys, "stdout", io.StringIO()) as output, \
+                            self.assertRaises(SystemExit) as exit_status:
+                        runpy.run_module("hand_tools", run_name="__main__")
+                    self.assertEqual(exit_status.exception.code, expected)
+                    self.assertEqual(json.loads(output.getvalue()), receipt)
+                    bridge.request.assert_called_once()
 
     @unittest.skipIf(os.name == "nt", "POSIX PTY integration")
     def test_fullscreen_l30_o30_without_hardware(self):
